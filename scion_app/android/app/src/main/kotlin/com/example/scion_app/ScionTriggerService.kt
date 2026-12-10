@@ -11,26 +11,21 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import java.net.DatagramPacket
-import java.net.DatagramSocket
-import java.net.InetSocketAddress
-import java.net.SocketException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Foreground listener for rescue triggers.
+ * Foreground watcher for rescue triggers.
  *
- * Two paths feed it:
- *  - a UDP datagram from the ESP32 (payload "SCION-RESCUE", or
- *    "SCION-TRIGGER:SCION-RESCUE" / "SCION:SCION-RESCUE")
- *  - a D2M alert delivered as the custom broadcast or an SMS keyword, which is
- *    picked up by [ScionTriggerReceiver] and forwarded here as ACTION_TRIGGER.
+ * The ESP32 path is pure Wi-Fi discovery: while this service runs it scans for
+ * the [ScionRadioExecutor.WATCH_SSID] hotspot and, as soon as it appears, turns
+ * on the hotspot and Bluetooth through [ScionRadioExecutor]. There is no UDP
+ * packet or handshake with the ESP32.
  *
- * A valid trigger turns on the hotspot and Bluetooth via [ScionRadioExecutor].
+ * A D2M alert can also arrive as the custom broadcast or an SMS keyword, which is
+ * picked up by [ScionTriggerReceiver] and forwarded here as ACTION_TRIGGER.
  */
 class ScionTriggerService : Service() {
-    private var socket: DatagramSocket? = null
-    private var listenerThread: Thread? = null
+    private var watchThread: Thread? = null
     private val triggerInProgress = AtomicBoolean(false)
 
     override fun onCreate() {
@@ -38,7 +33,7 @@ class ScionTriggerService : Service() {
         ScionTriggerState.running = true
         createNotificationChannel()
         startForegroundNotification()
-        startUdpListener()
+        startWifiWatch()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -55,72 +50,35 @@ class ScionTriggerService : Service() {
     override fun onDestroy() {
         ScionTriggerState.running = false
         ScionTriggerState.listening = false
-        try {
-            socket?.close()
-        } catch (_: Exception) {
-        }
-        socket = null
-        listenerThread = null
+        watchThread?.interrupt()
+        watchThread = null
         super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    private fun startUdpListener() {
-        if (socket != null) return
-        try {
-            val udp = DatagramSocket(null)
-            udp.reuseAddress = true
-            udp.bind(InetSocketAddress(ScionTriggerState.TRIGGER_PORT))
-            socket = udp
-            ScionTriggerState.listening = true
-        } catch (error: Exception) {
-            ScionTriggerState.listening = false
-            updateNotification("Trigger listener unavailable: ${error.message}")
-            return
-        }
-
-        listenerThread = Thread {
-            val udp = socket ?: return@Thread
-            val buffer = ByteArray(512)
-            while (ScionTriggerState.listening && !udp.isClosed) {
+    private fun startWifiWatch() {
+        if (watchThread != null) return
+        ScionTriggerState.listening = true
+        updateNotification("Watching Wi-Fi for ${ScionRadioExecutor.WATCH_SSID}")
+        watchThread = Thread {
+            var wasVisible = false
+            while (ScionTriggerState.listening) {
+                val visible = ScionRadioExecutor.isWatchNetworkVisible(applicationContext)
+                if (visible && !wasVisible) {
+                    handleTrigger("wifi")
+                }
+                wasVisible = visible
                 try {
-                    val packet = DatagramPacket(buffer, buffer.size)
-                    udp.receive(packet)
-                    val payload = String(
-                        packet.data,
-                        packet.offset,
-                        packet.length,
-                        Charsets.UTF_8
-                    ).trim()
-                    if (isValidTrigger(payload)) {
-                        sendAck(udp, packet)
-                        handleTrigger("wifi")
-                    }
-                } catch (_: SocketException) {
+                    Thread.sleep(WATCH_INTERVAL_MS)
+                } catch (_: InterruptedException) {
                     break
-                } catch (_: Exception) {
-                    // Ignore malformed packets and keep listening.
                 }
             }
         }.apply {
             isDaemon = true
-            name = "scion-udp-trigger"
+            name = "scion-wifi-watch"
             start()
-        }
-        updateNotification("Listening on UDP ${ScionTriggerState.TRIGGER_PORT}")
-    }
-
-    private fun isValidTrigger(payload: String): Boolean =
-        payload == ScionTriggerState.TRIGGER_TOKEN ||
-            payload == "SCION-TRIGGER:${ScionTriggerState.TRIGGER_TOKEN}" ||
-            payload == "SCION:${ScionTriggerState.TRIGGER_TOKEN}"
-
-    private fun sendAck(udp: DatagramSocket, packet: DatagramPacket) {
-        try {
-            val ack = "SCION-ACK".toByteArray(Charsets.UTF_8)
-            udp.send(DatagramPacket(ack, ack.size, packet.address, packet.port))
-        } catch (_: Exception) {
         }
     }
 
@@ -132,7 +90,7 @@ class ScionTriggerService : Service() {
                 ScionRadioExecutor.enableRescueRadios(applicationContext, source)
             } finally {
                 triggerInProgress.set(false)
-                updateNotification("Listening on UDP ${ScionTriggerState.TRIGGER_PORT}")
+                updateNotification("Watching Wi-Fi for ${ScionRadioExecutor.WATCH_SSID}")
             }
         }.apply {
             isDaemon = true
@@ -142,7 +100,7 @@ class ScionTriggerService : Service() {
     }
 
     private fun startForegroundNotification() {
-        val notification = buildNotification("Listening on UDP ${ScionTriggerState.TRIGGER_PORT}")
+        val notification = buildNotification("Watching Wi-Fi for ${ScionRadioExecutor.WATCH_SSID}")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -187,6 +145,7 @@ class ScionTriggerService : Service() {
         const val EXTRA_SOURCE = "source"
         private const val CHANNEL_ID = "scion_trigger"
         private const val NOTIFICATION_ID = 4202
+        private const val WATCH_INTERVAL_MS = 1500L
 
         fun start(context: Context) {
             ScionTriggerState.running = true

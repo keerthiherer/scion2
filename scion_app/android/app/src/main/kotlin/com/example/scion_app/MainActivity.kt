@@ -107,8 +107,28 @@ class MainActivity : FlutterActivity() {
                 "simulate" -> {
                     val source = call.argument<String>("source") ?: "manual"
                     Thread {
-                        val ok = ScionRadioExecutor.enableRescueRadios(applicationContext, source)
-                        Handler(Looper.getMainLooper()).post { result.success(ok) }
+                        val message = when {
+                            source != "wifi" -> {
+                                val ok = ScionRadioExecutor.enableRescueRadios(applicationContext, source)
+                                if (ok) {
+                                    "Trigger ($source) applied: hotspot + Bluetooth enabled."
+                                } else {
+                                    "Trigger ($source) ran, but some radios could not be enabled. Check Shizuku."
+                                }
+                            }
+                            !ScionRadioExecutor.isWatchNetworkVisible(applicationContext) -> {
+                                "ESP32 Wi-Fi trigger ignored: ${ScionRadioExecutor.WATCH_SSID} not seen nearby."
+                            }
+                            else -> {
+                                val ok = ScionRadioExecutor.enableRescueRadios(applicationContext, source)
+                                if (ok) {
+                                    "ESP32 Wi-Fi trigger applied: ${ScionRadioExecutor.WATCH_SSID} seen, hotspot + Bluetooth enabled."
+                                } else {
+                                    "${ScionRadioExecutor.WATCH_SSID} seen, but some radios could not be enabled. Check Shizuku."
+                                }
+                            }
+                        }
+                        Handler(Looper.getMainLooper()).post { result.success(message) }
                     }.apply {
                         isDaemon = true
                         start()
@@ -122,8 +142,6 @@ class MainActivity : FlutterActivity() {
     private fun triggerStatus(): Map<String, Any?> = mapOf(
         "running" to ScionTriggerState.running,
         "listening" to ScionTriggerState.listening,
-        "port" to ScionTriggerState.TRIGGER_PORT,
-        "token" to ScionTriggerState.TRIGGER_TOKEN,
         "shizukuReady" to ScionRadioExecutor.hasShizuku(),
         "lastSource" to ScionTriggerState.lastSource,
         "lastSuccess" to ScionTriggerState.lastSuccess,

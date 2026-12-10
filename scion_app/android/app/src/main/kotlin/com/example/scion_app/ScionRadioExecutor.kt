@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -34,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal object ScionRadioExecutor {
     const val HOTSPOT_SSID = "SCION-Rescue"
     const val HOTSPOT_PASSPHRASE = "scionrescue"
+    const val WATCH_SSID = "SCION"
+    private val WATCH_SSID_MATCHES = listOf("scion", "scion_watch")
 
     data class CommandResult(val command: String, val exitCode: Int, val output: String) {
         val succeeded: Boolean get() = exitCode == 0
@@ -66,6 +69,57 @@ internal object ScionRadioExecutor {
     }
 
     /**
+     * Scans nearby Wi-Fi and reports whether the ESP32 witness network is on air.
+     * Scan permissions are granted through Shizuku so the demo runs without
+     * extra dialogs; if Shizuku is missing we still try the cached scan results.
+     */
+    fun isWatchNetworkVisible(
+        context: Context,
+        timeoutMs: Long = 12_000L
+    ): Boolean {
+        val app = context.applicationContext
+        grantScanPermissions(app.packageName)
+        enableWifi()
+
+        val manager = app.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return false
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var requested = false
+        while (System.currentTimeMillis() < deadline) {
+            if (!requested) {
+                try {
+                    manager.startScan()
+                    requested = true
+                } catch (_: Exception) {
+                }
+            }
+            val results = try {
+                manager.scanResults
+            } catch (_: Exception) {
+                null
+            }
+            if (results != null && results.any { result ->
+                    WATCH_SSID_MATCHES.any { it.equals(result.SSID, ignoreCase = true) }
+                }
+            ) {
+                return true
+            }
+            sleepFor(700)
+        }
+        return false
+    }
+
+    private fun grantScanPermissions(packageName: String) {
+        if (!hasShizuku()) return
+        runCommand("pm grant $packageName android.permission.NEARBY_WIFI_DEVICES")
+        runCommand("pm grant $packageName android.permission.ACCESS_FINE_LOCATION")
+        runCommand("pm grant $packageName android.permission.ACCESS_COARSE_LOCATION")
+        runCommand("appops set $packageName android:fine_location allow")
+        runCommand("appops set $packageName android:coarse_location allow")
+        runCommand("cmd location set-location-enabled true")
+        runCommand("settings put secure location_mode 3")
+    }
+
+    /**
      * Turns on hotspot and Bluetooth (and brings Wi-Fi up first). Returns true
      * only when both the hotspot and Bluetooth commands reported success.
      */
@@ -76,13 +130,16 @@ internal object ScionRadioExecutor {
             requireShizuku()
             val wifi = enableWifi()
             val bluetooth = enableBluetooth()
-            val hotspot = enableHotspot()
-            success = hotspot.succeeded && bluetooth.succeeded
+            // Start the beacon before touching the hotspot: the ColorOS fallback
+            // opens the Settings app, which would put us in the background and
+            // block a later foreground-service start.
             val beacon = if (bluetooth.succeeded) {
                 setupLocationBeacon(context)
             } else {
                 "location=skipped"
             }
+            val hotspot = enableHotspot()
+            success = hotspot.succeeded && bluetooth.succeeded
             detail = buildString {
                 append(if (success) "Hotspot + Bluetooth enabled" else "Could not enable all rescue radios")
                 append(" [hotspot=")
@@ -155,6 +212,9 @@ internal object ScionRadioExecutor {
         }
         runCommand("appops set $packageName android:fine_location allow")
         runCommand("appops set $packageName android:coarse_location allow")
+        // SYSTEM_ALERT_WINDOW is one of the exemptions that lets the app start
+        // the BLE foreground service even when the UI is not visible.
+        runCommand("appops set $packageName android:system_alert_window allow")
     }
 
     private fun resolveLocation(context: Context): Location? {

@@ -5,9 +5,6 @@ package com.example.scion_app
  * Flutter layer reads it through the "scion_app/trigger" status channel.
  */
 internal object ScionTriggerState {
-    const val TRIGGER_PORT = 47474
-    const val TRIGGER_TOKEN = "SCION-RESCUE"
-
     /** Custom broadcast fired by a D2M bridge/app when a disaster alert arrives. */
     const val D2M_ACTION = "com.example.scion_app.D2M_ALERT"
 

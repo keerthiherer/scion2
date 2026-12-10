@@ -400,7 +400,7 @@ class _ShizukuPageState extends State<ShizukuPage> {
     if (mounted) {
       setState(
         () => _message =
-            'Rescue trigger listener started. Waiting for D2M or ESP32 Wi-Fi signals.',
+            'Rescue trigger listener started. Watching Wi-Fi for SCION_WATCH.',
       );
     }
   });
@@ -415,23 +415,27 @@ class _ShizukuPageState extends State<ShizukuPage> {
   });
 
   Future<void> _triggerNow(String source) => _perform(() async {
-    final ok = await _triggerChannel.invokeMethod<bool>(
+    if (source == 'wifi' && mounted) {
+      setState(
+        () => _message =
+            'Scanning for SCION_WATCH before starting the ESP32 trigger...',
+      );
+    }
+    final message = await _triggerChannel.invokeMethod<String>(
       'simulate',
       {'source': source},
     );
     await _pollTriggerStatus();
     if (mounted) {
       setState(
-        () => _message = ok == true
-            ? 'Trigger ($source) applied: hotspot + Bluetooth enabled.'
-            : 'Trigger ($source) ran, but some radios could not be enabled. Check Shizuku.',
+        () => _message = (message == null || message.isEmpty)
+            ? 'Trigger ($source) finished.'
+            : message,
       );
     }
   });
 
   List<Widget> _triggerSection(BuildContext context) {
-    final port = _statusInt('port', 47474);
-    final token = _statusString('token', 'SCION-RESCUE');
     final listening = _statusBool('listening');
     final shizukuReady = _statusBool('shizukuReady');
     final lastMs = _statusInt('lastTriggerMs', 0);
@@ -449,19 +453,20 @@ class _ShizukuPageState extends State<ShizukuPage> {
         'its hotspot and Bluetooth so rescuers can find it. Keep the listener running.',
       ),
       const Text(
-        'For the Wi-Fi path the phone and ESP32 must share a network (for example '
-        'the same rescue router or the phone hotspot).',
+        'The listener keeps scanning Wi-Fi. As soon as the SCION_WATCH network is '
+        'in range, the phone turns on its hotspot and Bluetooth automatically.',
       ),
       const SizedBox(height: 8),
       Text(
         _triggerRunning
             ? (listening
-                  ? 'Listener: running, UDP port $port'
-                  : 'Listener: service running, UDP port $port unavailable')
+                  ? 'Listener: watching Wi-Fi for SCION_WATCH'
+                  : 'Listener: service running, scan unavailable')
             : 'Listener: stopped',
       ),
-      SelectableText(
-        'ESP32 trigger: send a UDP packet to port $port with payload "$token".',
+      const SelectableText(
+        'ESP32 trigger: no UDP or handshake. Discovering the SCION_WATCH Wi-Fi '
+        'network is enough to start the rescue simulation.',
       ),
       const SelectableText(
         'D2M trigger: broadcast com.example.scion_app.D2M_ALERT (send it with '
