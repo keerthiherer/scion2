@@ -400,7 +400,7 @@ class _ShizukuPageState extends State<ShizukuPage> {
     if (mounted) {
       setState(
         () => _message =
-            'Rescue trigger listener started. Watching Wi-Fi for SCION_WATCH.',
+            'ESP32 Wi-Fi trigger ON. Watching for the SCION network.',
       );
     }
   });
@@ -410,7 +410,7 @@ class _ShizukuPageState extends State<ShizukuPage> {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     await _pollTriggerStatus();
     if (mounted) {
-      setState(() => _message = 'Rescue trigger listener stopped.');
+      setState(() => _message = 'ESP32 Wi-Fi trigger OFF.');
     }
   });
 
@@ -450,22 +450,15 @@ class _ShizukuPageState extends State<ShizukuPage> {
       ),
       const Text(
         'When a D2M alert or an ESP32 Wi-Fi trigger arrives, the phone turns on '
-        'its hotspot and Bluetooth so rescuers can find it. Keep the listener running.',
+        'its hotspot and Bluetooth so rescuers can find it.',
       ),
       const Text(
-        'The listener keeps scanning Wi-Fi. As soon as the SCION_WATCH network is '
-        'in range, the phone turns on its hotspot and Bluetooth automatically.',
+        'Turn the switch on to keep scanning Wi-Fi. As soon as the SCION network '
+        'is in range, the phone turns on its hotspot and Bluetooth automatically.',
       ),
       const SizedBox(height: 8),
-      Text(
-        _triggerRunning
-            ? (listening
-                  ? 'Listener: watching Wi-Fi for SCION_WATCH'
-                  : 'Listener: service running, scan unavailable')
-            : 'Listener: stopped',
-      ),
       const SelectableText(
-        'ESP32 trigger: no UDP or handshake. Discovering the SCION_WATCH Wi-Fi '
+        'ESP32 trigger: no UDP or handshake. Discovering the SCION Wi-Fi '
         'network is enough to start the rescue simulation.',
       ),
       const SelectableText(
@@ -477,15 +470,20 @@ class _ShizukuPageState extends State<ShizukuPage> {
           'Shizuku is not ready, so received triggers cannot change the radios yet.',
         ),
       const SizedBox(height: 8),
-      FilledButton.tonal(
-        onPressed: _busy
-            ? null
-            : (_triggerRunning ? _stopTrigger : _startTrigger),
-        child: Text(
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Simulate ESP32 Wi-Fi trigger'),
+        subtitle: Text(
           _triggerRunning
-              ? 'Stop rescue trigger listener'
-              : 'Start rescue trigger listener',
+              ? (listening
+                    ? 'ON — watching for the SCION Wi-Fi network'
+                    : 'ON — running, Wi-Fi scan unavailable')
+              : 'OFF — turn on to watch for the SCION Wi-Fi network',
         ),
+        value: _triggerRunning,
+        onChanged: _busy
+            ? null
+            : (value) => value ? _startTrigger() : _stopTrigger(),
       ),
       FilledButton(
         onPressed: _busy ? null : () => _triggerNow('manual'),
@@ -494,10 +492,6 @@ class _ShizukuPageState extends State<ShizukuPage> {
       OutlinedButton(
         onPressed: _busy ? null : () => _triggerNow('d2m'),
         child: const Text('Simulate D2M trigger'),
-      ),
-      OutlinedButton(
-        onPressed: _busy ? null : () => _triggerNow('wifi'),
-        child: const Text('Simulate ESP32 Wi-Fi trigger'),
       ),
       if (lastMs > 0)
         Text(
